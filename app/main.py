@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import re
-from pathlib import Path
 from statistics import median
 from typing import Any
 from urllib.parse import urlparse
@@ -10,22 +9,11 @@ from urllib.parse import urlparse
 import pandas as pd
 import requests
 from bs4 import BeautifulSoup, Tag
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
-
-BASE_DIR = Path(__file__).resolve().parent
-STATIC_DIR = BASE_DIR / "static"
-PUBLIC_DIR = BASE_DIR.parent / "public"
-
-app = FastAPI(title="Century 21 Scraper", version="1.0.0")
-app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 USER_AGENT = (
     "Mozilla/5.0 (compatible; C21Scraper/1.0; +https://www.century21.com/)"
 )
-
 
 class ScrapeRequest(BaseModel):
     url: str = Field(..., min_length=10, max_length=2_000)
@@ -44,13 +32,11 @@ class ScrapeRequest(BaseModel):
             raise ValueError("L’URL doit appartenir au domaine century21.com.")
         return value
 
-
 def clean_text(value: Any) -> str | None:
     if value is None:
         return None
     text = re.sub(r"\s+", " ", str(value)).strip()
     return text or None
-
 
 def first_text(node: Tag, selectors: list[str]) -> str | None:
     for selector in selectors:
@@ -60,7 +46,6 @@ def first_text(node: Tag, selectors: list[str]) -> str | None:
             if text:
                 return text
     return None
-
 
 def parse_number(value: str | None) -> float | None:
     if not value:
@@ -78,15 +63,6 @@ def parse_number(value: str | None) -> float | None:
     except ValueError:
         return None
 
-
-def display_number(value: float | None, decimals: int = 0) -> str:
-    if value is None:
-        return ""
-    if decimals:
-        return f"{value:,.{decimals}f}"
-    return f"{value:,.0f}"
-
-
 def find_value(node: Tag, selectors: list[str], suffixes: tuple[str, ...] = ()) -> str | None:
     value = first_text(node, selectors)
     if value:
@@ -94,63 +70,29 @@ def find_value(node: Tag, selectors: list[str], suffixes: tuple[str, ...] = ()) 
             value = re.sub(re.escape(suffix), "", value, flags=re.IGNORECASE).strip()
     return value or None
 
-
 def locality_from_address(address: str | None) -> str | None:
     if not address:
         return None
     match = re.search(r",\s*([^,]+),\s*[A-Z]{2}\s+\d{5}(?:-\d{4})?\s*$", address)
     return clean_text(match.group(1)) if match else None
 
-
 def extract_card(card: Tag) -> dict[str, Any]:
     price_raw = find_value(
-        card,
-        [
-            "span.price",
-            ".listing-price",
-            "[class*='listing-price']",
-            "[class*='price']",
-            "[data-testid*='price']",
-        ],
+        card, ["span.price", ".listing-price", "[class*='listing-price']", "[class*='price']", "[data-testid*='price']"]
     )
     address = find_value(
-        card,
-        [
-            "h3.address",
-            ".property-address",
-            "[class*='property-address']",
-            "[data-testid*='address']",
-            "address",
-        ],
+        card, ["h3.address", ".property-address", "[class*='property-address']", "[data-testid*='address']", "address"]
     )
-    city = find_value(card, [
-        ".property-city",
-        "[class*='property-city']",
-        "[data-testid*='city']",
-    ])
+    city = find_value(card, [".property-city", "[class*='property-city']", "[data-testid*='city']"])
     city = city or locality_from_address(address)
     if address and city and city.lower() not in address.lower():
         address = f"{address}, {city}"
 
-    beds = find_value(
-        card,
-        ["span.bed-info", ".property-beds", "[class*='bed-info']", "[class*='beds']"],
-        (" beds", " bed"),
-    )
-    baths = find_value(
-        card,
-        ["span.bath-info", ".property-baths", "[class*='bath-info']", "[class*='baths']"],
-        (" baths", " bath"),
-    )
-    area = find_value(
-        card,
-        ["span.sq-ft-info", ".property-sqft", "[class*='sq-ft']", "[class*='sqft']"],
-        (" sq. ft.", " sq ft", " sqft"),
-    )
-    status = find_value(
-        card,
-        ["span.status-value", ".status-value", "[class*='status']", "[data-testid*='status']"],
-    )
+    beds = find_value(card, ["span.bed-info", ".property-beds", "[class*='bed-info']", "[class*='beds']"], (" beds", " bed"))
+    baths = find_value(card, ["span.bath-info", ".property-baths", "[class*='bath-info']", "[class*='baths']"], (" baths", " bath"))
+    area = find_value(card, ["span.sq-ft-info", ".property-sqft", "[class*='sq-ft']", "[class*='sqft']"], (" sq. ft.", " sq ft", " sqft"))
+    status = find_value(card, ["span.status-value", ".status-value", "[class*='status']", "[data-testid*='status']"])
+    
     link_node = card.select_one("a[href]")
     link = link_node.get("href") if link_node else None
 
@@ -165,7 +107,6 @@ def extract_card(card: Tag) -> dict[str, Any]:
         "Status": status,
         "Listing URL": link,
     }
-
 
 def extract_jsonld(soup: BeautifulSoup) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
@@ -193,21 +134,18 @@ def extract_jsonld(soup: BeautifulSoup) -> list[dict[str, Any]]:
                 address_text, locality = clean_text(address), None
             offers = item.get("offers") if isinstance(item.get("offers"), dict) else {}
             price = offers.get("price") or item.get("price")
-            records.append(
-                {
-                    "Price": f"${price}" if price is not None else None,
-                    "Price numeric": parse_number(str(price)) if price is not None else None,
-                    "Address": address_text,
-                    "Locality": locality,
-                    "Beds": parse_number(str(item.get("numberOfRooms"))) if item.get("numberOfRooms") else None,
-                    "Baths": None,
-                    "Area (sq-ft)": None,
-                    "Status": clean_text(item.get("availability")),
-                    "Listing URL": clean_text(item.get("url")),
-                }
-            )
+            records.append({
+                "Price": f"${price}" if price is not None else None,
+                "Price numeric": parse_number(str(price)) if price is not None else None,
+                "Address": address_text,
+                "Locality": locality,
+                "Beds": parse_number(str(item.get("numberOfRooms"))) if item.get("numberOfRooms") else None,
+                "Baths": None,
+                "Area (sq-ft)": None,
+                "Status": clean_text(item.get("availability")),
+                "Listing URL": clean_text(item.get("url")),
+            })
     return records
-
 
 def unique_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
@@ -221,7 +159,6 @@ def unique_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
         seen.add(key)
         result.append(record)
     return result
-
 
 def scrape_page(url: str, html_text: str | None = None) -> tuple[pd.DataFrame, dict[str, Any]]:
     if html_text is not None:
@@ -267,38 +204,3 @@ def scrape_page(url: str, html_text: str | None = None) -> tuple[pd.DataFrame, d
         "localities": int(dataframe["Locality"].dropna().nunique()),
     }
     return dataframe, {"stats": stats, "source": final_url, "status_code": status_code}
-
-
-@app.get("/", include_in_schema=False)
-def home() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
-
-
-@app.get("/health", include_in_schema=False)
-def health() -> dict[str, str]:
-    return {"status": "ok"}
-
-
-@app.get("/manus-routes.json", include_in_schema=False)
-def routes_manifest() -> FileResponse:
-    return FileResponse(PUBLIC_DIR / "manus-routes.json", media_type="application/json")
-
-
-@app.post("/api/scrape")
-def scrape(request: ScrapeRequest) -> dict[str, Any]:
-    try:
-        dataframe, metadata = scrape_page(request.url)
-    except requests.RequestException as exc:
-        detail = "Impossible de récupérer la page distante. Vérifie l’URL et réessaie."
-        if getattr(exc, "response", None) is not None:
-            detail += f" (HTTP {exc.response.status_code})"
-        raise HTTPException(status_code=502, detail=detail) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    records = dataframe.to_dict(orient="records")
-    for record in records:
-        for key in ("Price numeric", "Beds", "Baths", "Area (sq-ft)"):
-            if record.get(key) is not None:
-                record[key] = float(record[key])
-    return {"data": records, **metadata}
