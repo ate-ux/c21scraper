@@ -1,0 +1,9 @@
+--only-binary :all:
+
+beautifulsoup4>=4.12.3
+fastapi>=0.115.6
+pandas>=2.3.3
+pydantic>=2.12
+requests>=2.32.3
+streamlit>=1.52.0
+uvicorn[standard]>=0.34.0
